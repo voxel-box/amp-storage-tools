@@ -1,0 +1,9 @@
+{
+  "host": "amp-home",
+  "datastore": "/path/to/amp/datastore",
+  "archive": null,
+  "backupTimestampFile": null,
+  "shards": {
+    "Example game server": "example-game-directory"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "AMP Storage Tools",
+  "version": "0.5.0",
+  "description": "Read storage measurements from your own AMP 3 installation.",
+  "action": {
+    "default_title": "AMP Storage Tools",
+    "default_popup": "popup.html"
+  },
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://amp.example.invalid/*"
+  ]
+}
