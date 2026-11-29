@@ -12,7 +12,7 @@ export function mountAddons(container, options) {
   if (addons.length > 1) {
     const picker = document.createElement('select');
     picker.setAttribute('aria-label', 'Add-on');
-    for (const addon of addons) picker.add(new Option(addon.title));
+    for (const addon of addons) picker.add(new Option(addon.title, addon.id));
     picker.addEventListener('change', () => {
       view.replaceChildren(addons[picker.selectedIndex].render(options));
     });
