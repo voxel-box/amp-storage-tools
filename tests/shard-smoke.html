@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-smoke="running">
+<meta charset="utf-8">
+<title>AMP Storage Tools shard smoke test</title>
+<link rel="icon" href="data:,">
+<header class="top-strip"></header>
+<amp-shard-card>
+  <h2 class="amp-shard-name">Synthetic shard</h2>
+  <div class="amp-shard-metrics">
+    <div>CPU</div>
+    <div id="ram">RAM</div>
+  </div>
+</amp-shard-card>
+<p id="result" role="status">Checking the synthetic shard…</p>
+<script type="module">
+  const shard = { name: 'Synthetic shard', usedBytes: 256 * 2 ** 20, volumeBytes: 2 ** 30 };
+  const accessCode = 'fixture-code';
+  const expectedAuthorization = 'Basic ' + btoa('amp-storage:' + accessCode);
+  const snapshotStatuses = [];
+  const unexpectedRequests = [];
+
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input, location.origin);
+    if (url.origin === location.origin) {
+      switch (url.pathname + url.search) {
+        case '/api/shards?includeDeleted=false':
+          return Response.json([{ id: 'fixture', displayName: shard.name }]);
+        case '/api/shards/fixture/disk':
+          return Response.json({ sizeMb: 256 });
+        case '/amp-tools/server-storage.json': {
+          const authorization = new Headers(options?.headers).get('Authorization');
+          const status = authorization === expectedAuthorization ? 200 : 401;
+          snapshotStatuses.push(status);
+          return Response.json({ sampledAt: Math.floor(Date.now() / 1000), servers: [shard] }, { status });
+        }
+      }
+    }
+    unexpectedRequests.push(url.href);
+    return new Response(null, { status: 404 });
+  };
+
+  function check(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+
+  async function waitFor(condition, message) {
+    const deadline = Date.now() + 1000;
+    while (!condition()) {
+      check(Date.now() < deadline, message);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+
+  const result = document.querySelector('#result');
+  const storageRow = () => document.querySelector('amp-shard-card .vbx-shard-storage');
+
+  try {
+    await import('/amp-tools/panel.js');
+    document.querySelector('.top-strip .vbx-addon-launcher').click();
+    const form = document.querySelector('.vbx-storage-access');
+    const input = form.querySelector('input');
+    const unlock = form.querySelector('[type="submit"]');
+    const lock = form.querySelector('[type="button"]');
+    const refresh = document.querySelector('.vbx-addons section header button');
+    await waitFor(() => !refresh.disabled, 'Initial Add-ons load did not finish');
+    check(!storageRow() && snapshotStatuses.length === 0, 'Locked panel attempted to load or display storage');
+
+    input.value = 'wrong-fixture-code';
+    form.requestSubmit();
+    await waitFor(() => snapshotStatuses.length === 1 && !unlock.disabled, 'Rejected unlock did not finish');
+    check(snapshotStatuses[0] === 401 && !storageRow(), 'Rejected code displayed shard storage');
+
+    input.value = accessCode;
+    form.requestSubmit();
+    await waitFor(() => storageRow() && !refresh.disabled, 'Correct code did not display a shard storage bar');
+    const row = storageRow();
+    const bar = row.querySelector('progress');
+    const number = new Intl.NumberFormat();
+    check(snapshotStatuses[1] === 200 && document.querySelectorAll('.vbx-shard-storage').length === 1,
+      'Unlock did not produce exactly one storage bar');
+    check(row.previousElementSibling?.id === 'ram' && bar?.max === shard.volumeBytes && bar.value === shard.usedBytes,
+      'The bar position or progress values do not match the synthetic shard');
+    check(row.textContent.includes(`Storage ${number.format(256)} MiB`)
+      && row.textContent.includes(`${number.format(25)}% of volume`), 'The size or volume share is incorrect');
+
+    const nativeQuota = document.createElement('div');
+    nativeQuota.className = 'amp-shard-bar-fill--disk';
+    row.parentElement.append(nativeQuota);
+    await waitFor(() => !storageRow(), 'The custom bar stayed visible alongside a native quota bar');
+    check(nativeQuota.isConnected, 'The native quota bar was removed');
+    nativeQuota.remove();
+    await waitFor(storageRow, 'The custom bar did not return when the native quota was removed');
+
+    lock.click();
+    await waitFor(() => lock.hidden && !refresh.disabled, 'Lock did not finish');
+    check(!storageRow() && snapshotStatuses.length === 2, 'Lock retained the bar or requested protected storage');
+    check(unexpectedRequests.length === 0, `Unexpected fetch requests: ${unexpectedRequests.join(', ')}`);
+
+    result.textContent = 'PASS: unlock, 256 MiB at 25% of volume, native quota precedence, and lock.';
+    document.documentElement.dataset.smoke = 'passed';
+  } catch (error) {
+    result.textContent = `FAIL: ${error.message}`;
+    document.documentElement.dataset.smoke = 'failed';
+  }
+</script>

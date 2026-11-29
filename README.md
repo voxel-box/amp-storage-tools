@@ -32,6 +32,26 @@ The kit's asset injection and protected storage endpoint worked on that install.
 The populated shard bar was verified separately using the deployed add-on.
 End-to-end shard bar testing on a freshly activated AMP install is pending.
 
+## Offline smoke checks
+
+Run these from a source checkout with Python 3.9 or later. The checks use
+temporary files and a loopback browser fixture. They require no AMP licence.
+
+```sh
+# Linux with GNU du. Measure a temporary shard and check both snapshots.
+python3 tests/offline_smoke.py collector
+
+# Chromium or Chrome. Render 256 MiB of a synthetic 1 GiB volume.
+python3 tests/offline_smoke.py browser /path/to/chromium
+
+# Download both files from the same GitHub release and keep their names.
+python3 tests/offline_smoke.py package /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+```
+
+The browser check uses a test page and simulated responses. Record those
+results and the later stock AMP and nginx checks in the
+[lab evidence template](docs/lab-evidence.md).
+
 This is an independent add-on under the MIT License. It requires an existing AMP
 installation and your own AMP licence. The browser extension is distributed as
 an unpacked Chromium extension.
