@@ -21,6 +21,7 @@ Record the synthetic shard name, fixture file size, and resulting allocated byte
 | Collector | The 1 MiB fixture produces one measured shard in the snapshot. `usedBytes` equals its GNU `du -sx -B1` result and `volumeBytes` is positive | |
 | Browser fixture | The accepted code and fresh snapshot show one Storage bar with 256 MiB and 25% of volume. An authenticated stale snapshot shows no bar. A native quota bar takes precedence. A rejected code and a locked panel show no added bar | |
 | Loopback nginx | Summary GET returns 200. Detail GET returns 401 without a credential and 200 with the dummy credential and `Cache-Control: private, no-store`. Summary POST and authenticated detail POST return 403 | |
+| Loopback nginx HTTPS | With the temporary CA, the synthetic upstream and the same summary and detail routes pass over HTTPS. TLS rejects an empty trust store and a mismatched hostname | |
 
 ## Activated lab smoke
 

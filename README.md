@@ -66,7 +66,11 @@ The nginx check requires version 1.19.5 or later for `-e stderr`. Omit the
 executable path to use `nginx` from `PATH`. It remaps the shipped file paths
 to temporary files and starts its own nginx on an unused loopback port. It
 checks JSON, Basic Auth, cache directives, and POST denial over local HTTP.
-Verify TLS and the AMP reverse proxy separately in the activated lab.
+Add `--tls` to test the same routes over HTTPS with a synthetic reverse-proxy
+upstream. This mode needs OpenSSL on `PATH`. It generates a temporary CA and
+certificate, loads the CA only in the test client, and checks refusal without
+that CA and with a mismatched hostname. Repeat the boundary checks against
+the real AMP upstream and its certificate in the activated lab.
 
 The browser check uses a test page and simulated responses. Record those
 results and the later stock AMP and nginx checks in the

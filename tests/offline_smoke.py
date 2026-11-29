@@ -2,10 +2,10 @@
 
 import argparse
 from base64 import b64encode
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import partial
 import hashlib
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -18,6 +18,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import time
 from zipfile import BadZipFile, ZipFile
+
+from nginx_tls_fixture import check_certificate_refusals, create_tls_context
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -143,38 +145,46 @@ class FixtureHandler(BaseHTTPRequestHandler):
         pass
 
 
+@contextmanager
+def fixture_server(routes):
+    handler = partial(FixtureHandler, routes=routes)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 def check_browser(browser, source):
     routes = {"/": (ROOT / "tests/shard-smoke.html", "text/html")}
     for name in PANEL_FILES:
         content_type = "text/css" if name.endswith(".css") else "text/javascript"
         routes[f"/amp-tools/{name}"] = (source / "panel" / name, content_type)
-    handler = partial(FixtureHandler, routes=routes)
-    with TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        worker = Thread(target=server.serve_forever)
-        worker.start()
-        try:
-            result = subprocess.run([
-                browser, "--headless", "--disable-background-networking", "--no-first-run",
-                "--no-proxy-server", f"--user-data-dir={profile}", "--lang=en-US",
-                "--virtual-time-budget=8000", "--dump-dom",
-                f"http://127.0.0.1:{server.server_port}/",
-            ], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=True)
-        finally:
-            server.shutdown()
-            worker.join()
+    with TemporaryDirectory() as profile, fixture_server(routes) as port:
+        result = subprocess.run([
+            browser, "--headless", "--disable-background-networking", "--no-first-run",
+            "--no-proxy-server", f"--user-data-dir={profile}", "--lang=en-US",
+            "--virtual-time-budget=8000", "--dump-dom", f"http://127.0.0.1:{port}/",
+        ], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=True)
     require('data-smoke="passed"' in result.stdout, f"Browser fixture failed:\n{result.stdout}")
     print("Browser passed: stale snapshot hidden, 256 MiB / 1 GiB (25% of volume), native quota precedence, and lock")
 
 
-def nginx_request(port, path, method="GET", authorization=None):
+def nginx_request(port, path, method="GET", authorization=None, *, tls_context=None):
     headers = {"Authorization": authorization} if authorization else {}
-    with closing(HTTPConnection("127.0.0.1", port, timeout=2)) as connection:
+    connection = HTTPConnection("127.0.0.1", port, timeout=2)
+    if tls_context is not None:
+        connection = HTTPSConnection("127.0.0.1", port, timeout=2, context=tls_context)
+    with closing(connection):
         connection.request(method, path, headers=headers)
         response = connection.getresponse()
         return response.status, response, response.read()
 
 
-def check_nginx(executable, source):
+def check_nginx(executable, source, tls):
     binary = shutil.which(executable)
     require(binary, f"nginx executable not found: {executable}")
     binary = Path(binary).resolve()
@@ -187,7 +197,7 @@ def check_nginx(executable, source):
     # nginx supports this legacy hash. It is used only for the synthetic password.
     password_hash = "{SHA}" + b64encode(hashlib.sha1(password, usedforsecurity=False).digest()).decode("ascii")
 
-    with TemporaryDirectory() as directory:
+    with TemporaryDirectory() as directory, ExitStack() as stack:
         root = Path(directory)
         snapshots = root / "snapshots"
         snapshots.mkdir()
@@ -203,6 +213,20 @@ def check_nginx(executable, source):
             require(shipped in example, f"Could not remap fixture path in nginx-example.conf: {shipped}")
             example = example.replace(shipped, local)
         (root / "nginx-example.conf").write_text(example, encoding="utf-8")
+
+        tls_context = None
+        listen_suffix = ""
+        proxy_config = ""
+        if tls:
+            tls_context = create_tls_context(root)
+            upstream = root / "upstream.json"
+            upstream.write_bytes(b'{"source":"synthetic-upstream"}')
+            upstream_port = stack.enter_context(fixture_server({"/": (upstream, "application/json")}))
+            listen_suffix = " ssl"
+            proxy_config = f"""
+        ssl_certificate server.pem;
+        ssl_certificate_key server.key;
+        location / {{ proxy_pass http://127.0.0.1:{upstream_port}; }}"""
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
             reservation.bind(("127.0.0.1", 0))
@@ -221,8 +245,8 @@ http {{
     uwsgi_temp_path uwsgi;
     scgi_temp_path scgi;
     server {{
-        listen 127.0.0.1:{port};
-        include nginx-example.conf;
+        listen 127.0.0.1:{port}{listen_suffix};
+        include nginx-example.conf;{proxy_config}
     }}
 }}
 """, encoding="ascii")
@@ -243,18 +267,24 @@ http {{
                         require(time.monotonic() < deadline, "nginx did not listen on loopback")
                         time.sleep(0.05)
 
-                status, _, body = nginx_request(port, summary_url)
+                request = partial(nginx_request, port, tls_context=tls_context)
+                if tls_context is not None:
+                    status, _, body = request("/")
+                    require(status == 200 and body == upstream.read_bytes(), "HTTPS upstream did not return the fixture")
+                    check_certificate_refusals(port, tls_context)
+
+                status, _, body = request(summary_url)
                 require(status == 200 and json.loads(body) == summary, f"Summary GET returned {status} or wrong JSON")
-                status, response, _ = nginx_request(port, detail_url)
+                status, response, _ = request(detail_url)
                 require(status == 401 and response.getheader("WWW-Authenticate", "").startswith("Basic "),
                         f"Unauthenticated detail GET returned {status} or no Basic challenge")
-                status, response, body = nginx_request(port, detail_url, authorization=authorization)
+                status, response, body = request(detail_url, authorization=authorization)
                 require(status == 200 and json.loads(body) == detail, f"Authenticated detail GET returned {status} or wrong JSON")
                 cache_control = response.getheader("Cache-Control", "")
                 require({value.strip().lower() for value in cache_control.split(",")} == {"private", "no-store"},
                         f"Unexpected detail Cache-Control: {cache_control!r}")
                 for path, credentials in ((summary_url, None), (detail_url, authorization)):
-                    status, _, _ = nginx_request(port, path, "POST", credentials)
+                    status, _, _ = request(path, "POST", credentials)
                     require(status == 403, f"POST {path} returned {status}, expected 403")
             except (OSError, HTTPException, ValueError) as error:
                 raise ValueError(f"{error}\n{log.read_text(encoding='utf-8', errors='replace').strip()}") from error
@@ -267,6 +297,8 @@ http {{
                         process.kill()
 
     print("nginx passed: summary 200, detail 401/200 with private, no-store, and both POSTs 403")
+    if tls:
+        print("HTTPS passed: trusted synthetic upstream, untrusted CA refused, hostname mismatch refused")
 
 
 def main():
@@ -277,6 +309,7 @@ def main():
     browser.add_argument("executable", help="Path to the Chromium or Chrome executable")
     nginx = commands.add_parser("nginx", help="Check the example config with a temporary loopback nginx")
     nginx.add_argument("executable", nargs="?", default="nginx", help="nginx executable, defaults to nginx on PATH")
+    nginx.add_argument("--tls", action="store_true", help="Exercise HTTPS and proxying with a temporary CA and upstream")
     for command in (collector, browser, nginx):
         command.add_argument("--release", nargs=2, type=Path, metavar=("ZIP", "SHA256SUMS"),
                              help="Run against the verified contents of a downloaded Preview ZIP")
@@ -294,7 +327,7 @@ def main():
                 elif args.check == "browser":
                     check_browser(args.executable, source)
                 else:
-                    check_nginx(args.executable, source)
+                    check_nginx(args.executable, source, args.tls)
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{args.check} smoke failed: {error}\n")
 

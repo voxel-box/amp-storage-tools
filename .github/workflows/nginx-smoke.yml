@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/nginx-smoke.yml
       - nginx-example.conf
+      - tests/nginx_tls_fixture.py
       - tests/offline_smoke.py
 
 permissions:
@@ -28,3 +29,5 @@ jobs:
           printf 'Testing PR head %s\n' "$PR_HEAD"
           nginx -v
           python3 tests/offline_smoke.py nginx
+          openssl version
+          python3 tests/offline_smoke.py nginx --tls
