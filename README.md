@@ -48,6 +48,16 @@ python3 tests/offline_smoke.py browser /path/to/chromium
 python3 tests/offline_smoke.py package /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
 ```
 
+To smoke-test the published files, download both files from the
+[Preview release](https://github.com/voxel-box/amp-storage-tools/releases/tag/v0.5.0-preview)
+and run the same checks with `--release`. Each command verifies the checksum
+and archive layout before running the packaged code from a temporary directory.
+
+```sh
+python3 tests/offline_smoke.py collector --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+python3 tests/offline_smoke.py browser /path/to/chromium --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+```
+
 The browser check uses a test page and simulated responses. Record those
 results and the later stock AMP and nginx checks in the
 [lab evidence template](docs/lab-evidence.md).

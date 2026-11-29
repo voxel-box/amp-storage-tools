@@ -1,6 +1,8 @@
 """Run AMP Storage Tools smoke checks without a running AMP instance."""
 
 import argparse
+from contextlib import contextmanager
+from functools import partial
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -44,15 +46,36 @@ def check_package(archive_path, sums_path):
 
     with ZipFile(BytesIO(package)) as archive:
         files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
-        require(len(files) == len(set(files)), "Duplicate ZIP entries")
-        missing = {f"amp-storage-tools/{name}" for name in RELEASE_FILES} - set(files)
+        file_names = set(files)
+        require(len(files) == len(file_names), "Duplicate ZIP entries")
+        expected_files = {f"amp-storage-tools/{name}" for name in RELEASE_FILES}
+        missing = expected_files - file_names
         require(not missing, f"Missing Preview files: {', '.join(sorted(missing))}")
+        unexpected = file_names - expected_files
+        require(not unexpected, f"Unexpected Preview files: {', '.join(sorted(unexpected))}")
         bad_entry = archive.testzip()
         require(bad_entry is None, f"ZIP integrity error in {bad_entry}")
     print(f"Package passed: {digest} ({len(files)} files)")
+    return package
 
 
-def check_collector():
+@contextmanager
+def smoke_source(release):
+    if release is None:
+        yield ROOT
+        return
+
+    package = check_package(*release)
+    with TemporaryDirectory() as directory, ZipFile(BytesIO(package)) as archive:
+        source = Path(directory)
+        for name in sorted(RELEASE_FILES):
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(archive.read(f"amp-storage-tools/{name}"))
+        yield source
+
+
+def check_collector(source):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         datastore = root / "datastore"
@@ -71,7 +94,7 @@ def check_collector():
 
         start = int(time.time())
         subprocess.run([
-            sys.executable, str(ROOT / "collect.py"),
+            sys.executable, str(source / "collect.py"),
             "--config", str(config), "--output", str(output),
         ], check=True, timeout=30)
         end = int(time.time())
@@ -95,11 +118,9 @@ def check_collector():
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
-    routes = {
-        "/": (ROOT / "tests/shard-smoke.html", "text/html"),
-        **{f"/amp-tools/{name}": (ROOT / "panel" / name, "text/javascript")
-           for name in PANEL_FILES if name.endswith(".js")},
-    }
+    def __init__(self, *args, routes):
+        self.routes = routes
+        super().__init__(*args)
 
     def do_GET(self):
         route = self.routes.get(self.path)
@@ -118,8 +139,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
         pass
 
 
-def check_browser(browser):
-    with TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
+def check_browser(browser, source):
+    routes = {"/": (ROOT / "tests/shard-smoke.html", "text/html")}
+    for name in PANEL_FILES:
+        content_type = "text/css" if name.endswith(".css") else "text/javascript"
+        routes[f"/amp-tools/{name}"] = (source / "panel" / name, content_type)
+    handler = partial(FixtureHandler, routes=routes)
+    with TemporaryDirectory() as profile, ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         worker = Thread(target=server.serve_forever)
         worker.start()
         try:
@@ -133,26 +159,31 @@ def check_browser(browser):
             server.shutdown()
             worker.join()
     require('data-smoke="passed"' in result.stdout, f"Browser fixture failed:\n{result.stdout}")
-    print("Browser passed: 256 MiB / 1 GiB (25% of volume), native quota precedence, and lock")
+    print("Browser passed: stale snapshot hidden, 256 MiB / 1 GiB (25% of volume), native quota precedence, and lock")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="check", required=True)
-    commands.add_parser("collector", help="Run the Linux collector against a temporary shard")
+    collector = commands.add_parser("collector", help="Run the Linux collector against a temporary shard")
     browser = commands.add_parser("browser", help="Render a synthetic shard in headless Chromium")
     browser.add_argument("executable", help="Path to the Chromium or Chrome executable")
+    for command in (collector, browser):
+        command.add_argument("--release", nargs=2, type=Path, metavar=("ZIP", "SHA256SUMS"),
+                             help="Run against the verified contents of a downloaded Preview ZIP")
     package = commands.add_parser("package", help="Check a downloaded release ZIP and its manifest")
     package.add_argument("archive", type=Path)
     package.add_argument("sha256sums", type=Path)
     args = parser.parse_args()
-    checks = {
-        "collector": check_collector,
-        "browser": lambda: check_browser(args.executable),
-        "package": lambda: check_package(args.archive, args.sha256sums),
-    }
     try:
-        checks[args.check]()
+        if args.check == "package":
+            check_package(args.archive, args.sha256sums)
+        else:
+            with smoke_source(args.release) as source:
+                if args.check == "collector":
+                    check_collector(source)
+                else:
+                    check_browser(args.executable, source)
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{args.check} smoke failed: {error}\n")
 
