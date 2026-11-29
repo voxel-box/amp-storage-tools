@@ -26,7 +26,7 @@ export function mountAddons(container, options) {
     link.href = options.panelUrl;
     link.target = '_blank';
     link.rel = 'noopener';
-    link.textContent = 'Open AMP 3 ↗';
+    link.textContent = 'Open AMP 3';
     hub.append(link);
   }
   container.append(hub);
