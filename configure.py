@@ -34,3 +34,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+# Comment: This is the entry point of the script.
