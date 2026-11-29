@@ -6,7 +6,7 @@ Self-hosted storage cards for AMP 3 Overview and Shards, plus an optional unpack
 
 1. Copy `config.example.json` to a local config. Set the exact AMP host and shard display names and enter each shard's directory name relative to its datastore. Give the collector read access to those directories.
 2. Create `/var/lib/amp-storage-tools` with write access for the collector and group read access for nginx. Use a setgid directory so snapshots inherit the nginx-readable group.
-3. Run `python3 collect.py --config /path/to/config.json --output /var/lib/amp-storage-tools`. Schedule it every few minutes as the same unprivileged user. Shard scans use GNU `du`. An optional `backupTimestampFile` can contain the UNIX timestamp of a successful backup from your own backup job.
+3. Run `python3 collect.py --config /path/to/config.json --output /var/lib/amp-storage-tools`. The collector writes `storage.json` for volume capacity and `server-storage.json` for measured shards into the `--output` directory. Schedule it every few minutes as the same unprivileged user. Shard scans use GNU `du`. An optional `backupTimestampFile` can contain the UNIX timestamp of a successful backup from your own backup job.
 
 ## Integrate with AMP
 
