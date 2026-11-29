@@ -1,6 +1,7 @@
 """Collect local filesystem and configured shard sizes on Linux."""
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -54,11 +55,18 @@ def measure(config):
 
 
 def publish(directory, name, data):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as file:
-        json.dump(data, file)
-        temporary = Path(file.name)
-    temporary.chmod(0o640)
-    temporary.replace(directory / name)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as file:
+            temporary = Path(file.name)
+            json.dump(data, file)
+        temporary.chmod(0o640)
+        temporary.replace(directory / name)
+    except BaseException:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+        raise
 
 
 def main():
