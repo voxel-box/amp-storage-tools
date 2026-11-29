@@ -25,6 +25,13 @@ Open **Add-ons** in the signed-in AMP panel and unlock with the password for `am
 
 Run `python3 configure.py https://amp.example.org` with your own HTTPS AMP origin. Then load the `extension/` folder as an unpacked Chromium extension. The build requests access to the configured hostname and reads the same protected snapshot. Use **Remember on this browser** to retain the storage-only code across browser restarts, or **Lock** to clear it.
 
+## Offline smoke checks
+
+The collector smoke check runs the collector against a temporary fixture with
+a synthetic shard. It reads `storage.json` for the volume overview and
+`server-storage.json` for per-shard storage usage from the fixture's output
+directory.
+
 ## Preview status
 
 Tested on a fresh Debian 13 VM with stock AMP 3.0.3 through licence setup.
