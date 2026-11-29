@@ -71,5 +71,5 @@ def main():
     publish(args.output, "server-storage.json", shards)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()
