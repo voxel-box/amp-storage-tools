@@ -11,8 +11,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin", help="HTTPS AMP origin, for example https://amp.example.org")
     value = parser.parse_args().origin
-    origin = urlsplit(value)
     try:
+        origin = urlsplit(value)
         port = origin.port
     except ValueError:
         parser.error("Invalid origin port")
