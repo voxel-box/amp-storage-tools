@@ -10,7 +10,7 @@ mountAddons(document.body, {
   storageUrl: ampOrigin + '/amp-tools/server-storage.json',
   storageAccess: {
     async get() {
-      const session = (await chrome.storage.session.get(storageKey))[storageKey];
+      const session = (await chrome.storage.session.get(storageKey))?.[storageKey];
       return session ?? this.getRemembered();
     },
     async set(value) {
@@ -18,7 +18,7 @@ mountAddons(document.body, {
         await chrome.storage.session.set({ [storageKey]: value });
       } else {
         await chrome.storage.local.remove(storageKey);
-        await chrome.storage.session.remove(storageKey);
+}}        await chrome.storage.session.remove(storageKey);
       }
     },
     async getRemembered() {
