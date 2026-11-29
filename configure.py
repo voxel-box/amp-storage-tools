@@ -16,7 +16,7 @@ def main():
         port = origin.port
     except ValueError:
         parser.error("Invalid origin port")
-    if (origin.scheme != "https" or origin.path not in ("", "/") or origin.query or origin.fragment
+    if (origin.scheme != "https" or origin.path not in ("", "/") or origin.query or origin.fragment):
             or origin.username or origin.password
             or not re.fullmatch(r"[a-zA-Z0-9.-]+", origin.hostname or "")
             or port == 0):
