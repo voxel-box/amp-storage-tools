@@ -44,6 +44,9 @@ python3 tests/offline_smoke.py collector
 # Chromium or Chrome. Render 256 MiB of a synthetic 1 GiB volume.
 python3 tests/offline_smoke.py browser /path/to/chromium
 
+# nginx with standard HTTP modules. Check the shipped locations on loopback.
+python3 tests/offline_smoke.py nginx /path/to/nginx
+
 # Download both files from the same GitHub release and keep their names.
 python3 tests/offline_smoke.py package /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
 ```
@@ -56,7 +59,14 @@ and archive layout before running the packaged code from a temporary directory.
 ```sh
 python3 tests/offline_smoke.py collector --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
 python3 tests/offline_smoke.py browser /path/to/chromium --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+python3 tests/offline_smoke.py nginx /path/to/nginx --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
 ```
+
+The nginx check requires version 1.19.5 or later for `-e stderr`. Omit the
+executable path to use `nginx` from `PATH`. It remaps the shipped file paths
+to temporary files and starts its own nginx on an unused loopback port. It
+checks JSON, Basic Auth, cache directives, and POST denial over local HTTP.
+Verify TLS and the AMP reverse proxy separately in the activated lab.
 
 The browser check uses a test page and simulated responses. Record those
 results and the later stock AMP and nginx checks in the

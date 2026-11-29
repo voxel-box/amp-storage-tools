@@ -1,13 +1,17 @@
 """Run AMP Storage Tools smoke checks without a running AMP instance."""
 
 import argparse
-from contextlib import contextmanager
+from base64 import b64encode
+from contextlib import closing, contextmanager
 from functools import partial
 import hashlib
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+import shutil
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -162,13 +166,118 @@ def check_browser(browser, source):
     print("Browser passed: stale snapshot hidden, 256 MiB / 1 GiB (25% of volume), native quota precedence, and lock")
 
 
+def nginx_request(port, path, method="GET", authorization=None):
+    headers = {"Authorization": authorization} if authorization else {}
+    with closing(HTTPConnection("127.0.0.1", port, timeout=2)) as connection:
+        connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        return response.status, response, response.read()
+
+
+def check_nginx(executable, source):
+    binary = shutil.which(executable)
+    require(binary, f"nginx executable not found: {executable}")
+    binary = Path(binary).resolve()
+    summary_url = "/amp-tools/storage.json"
+    detail_url = "/amp-tools/server-storage.json"
+    summary = {"host": "Smoke Host"}
+    detail = {"servers": [{"name": "Smoke Shard", "usedBytes": 2 ** 28, "volumeBytes": 2 ** 30}]}
+    password = b"fixture-code"
+    authorization = "Basic " + b64encode(b"amp-storage:" + password).decode("ascii")
+    # nginx supports this legacy hash. It is used only for the synthetic password.
+    password_hash = "{SHA}" + b64encode(hashlib.sha1(password, usedforsecurity=False).digest()).decode("ascii")
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        snapshots = root / "snapshots"
+        snapshots.mkdir()
+        (snapshots / "storage.json").write_text(json.dumps(summary), encoding="ascii")
+        (snapshots / "server-storage.json").write_text(json.dumps(detail), encoding="ascii")
+        (root / "fixture.htpasswd").write_text(f"amp-storage:{password_hash}\n", encoding="ascii")
+        example = (source / "nginx-example.conf").read_text(encoding="utf-8")
+        for shipped, local in (
+            ("root /var/www;", "root www;"),
+            ("alias /var/lib/amp-storage-tools/", "alias snapshots/"),
+            ("/etc/nginx/amp-storage-tools.htpasswd", "fixture.htpasswd"),
+        ):
+            require(shipped in example, f"Could not remap fixture path in nginx-example.conf: {shipped}")
+            example = example.replace(shipped, local)
+        (root / "nginx-example.conf").write_text(example, encoding="utf-8")
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+            (root / "nginx.conf").write_text(f"""\
+daemon off;
+master_process off;
+pid nginx.pid;
+error_log stderr;
+events {{ worker_connections 32; }}
+http {{
+    access_log off;
+    client_body_temp_path client_body;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    uwsgi_temp_path uwsgi;
+    scgi_temp_path scgi;
+    server {{
+        listen 127.0.0.1:{port};
+        include nginx-example.conf;
+    }}
+}}
+""", encoding="ascii")
+
+        log = root / "nginx.log"
+        command = [str(binary), "-p", root.as_posix() + "/", "-c", "nginx.conf", "-e", "stderr"]
+        with log.open("wb") as stderr, subprocess.Popen(
+            command, cwd=root, stdout=subprocess.DEVNULL, stderr=stderr,
+        ) as process:
+            try:
+                deadline = time.monotonic() + 5
+                while True:
+                    require(process.poll() is None, "nginx exited during startup")
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                            break
+                    except OSError:
+                        require(time.monotonic() < deadline, "nginx did not listen on loopback")
+                        time.sleep(0.05)
+
+                status, _, body = nginx_request(port, summary_url)
+                require(status == 200 and json.loads(body) == summary, f"Summary GET returned {status} or wrong JSON")
+                status, response, _ = nginx_request(port, detail_url)
+                require(status == 401 and response.getheader("WWW-Authenticate", "").startswith("Basic "),
+                        f"Unauthenticated detail GET returned {status} or no Basic challenge")
+                status, response, body = nginx_request(port, detail_url, authorization=authorization)
+                require(status == 200 and json.loads(body) == detail, f"Authenticated detail GET returned {status} or wrong JSON")
+                cache_control = response.getheader("Cache-Control", "")
+                require({value.strip().lower() for value in cache_control.split(",")} == {"private", "no-store"},
+                        f"Unexpected detail Cache-Control: {cache_control!r}")
+                for path, credentials in ((summary_url, None), (detail_url, authorization)):
+                    status, _, _ = nginx_request(port, path, "POST", credentials)
+                    require(status == 403, f"POST {path} returned {status}, expected 403")
+            except (OSError, HTTPException, ValueError) as error:
+                raise ValueError(f"{error}\n{log.read_text(encoding='utf-8', errors='replace').strip()}") from error
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+
+    print("nginx passed: summary 200, detail 401/200 with private, no-store, and both POSTs 403")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="check", required=True)
     collector = commands.add_parser("collector", help="Run the Linux collector against a temporary shard")
     browser = commands.add_parser("browser", help="Render a synthetic shard in headless Chromium")
     browser.add_argument("executable", help="Path to the Chromium or Chrome executable")
-    for command in (collector, browser):
+    nginx = commands.add_parser("nginx", help="Check the example config with a temporary loopback nginx")
+    nginx.add_argument("executable", nargs="?", default="nginx", help="nginx executable, defaults to nginx on PATH")
+    for command in (collector, browser, nginx):
         command.add_argument("--release", nargs=2, type=Path, metavar=("ZIP", "SHA256SUMS"),
                              help="Run against the verified contents of a downloaded Preview ZIP")
     package = commands.add_parser("package", help="Check a downloaded release ZIP and its manifest")
@@ -182,8 +291,10 @@ def main():
             with smoke_source(args.release) as source:
                 if args.check == "collector":
                     check_collector(source)
-                else:
+                elif args.check == "browser":
                     check_browser(args.executable, source)
+                else:
+                    check_nginx(args.executable, source)
     except (BadZipFile, KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"{args.check} smoke failed: {error}\n")
 
