@@ -36,8 +36,7 @@
   outline-offset: 3px;
 }
 .vbx-addons p { margin: 12px 0 6px; color: var(--vbx-muted); }
-.vbx-addons p:empty { display: none; }
-.vbx-storage-sampled { display: block; margin-top: 3px; color: var(--vbx-muted); }
+.vbx-addons p:empty, .vbx-storage-sampled { display: none; }
 .vbx-storage-access { margin: 8px 0; }
 .vbx-storage-access label { display: inline-grid; gap: 4px; margin: 0 6px 6px 0; }
 .vbx-storage-access label[hidden] { display: none; }
