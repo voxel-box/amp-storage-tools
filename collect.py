@@ -28,7 +28,7 @@ def measure(config):
     if config.get("backupTimestampFile"):
         try:
             backup_at = int(Path(config["backupTimestampFile"]).read_text(encoding="utf-8").strip())
-            if 0 < backup_at <= now:
+            if backup_at > 0 and backup_at <= now:
                 overview["lastBackupAt"] = backup_at
         except (OSError, ValueError):
             pass
