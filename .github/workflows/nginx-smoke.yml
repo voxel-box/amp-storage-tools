@@ -1,0 +1,33 @@
+name: nginx smoke
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/nginx-smoke.yml
+      - nginx-example.conf
+      - tests/nginx_tls_fixture.py
+      - tests/offline_smoke.py
+
+permissions:
+  contents: read
+
+jobs:
+  nginx-loopback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Run nginx loopback smoke
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR_HEAD"
+          printf 'Testing PR head %s\n' "$PR_HEAD"
+          nginx -v
+          python3 tests/offline_smoke.py nginx
+          openssl version
+          python3 tests/offline_smoke.py nginx --tls

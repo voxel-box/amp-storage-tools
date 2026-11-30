@@ -32,6 +32,50 @@ The kit's asset injection and protected storage endpoint worked on that install.
 The populated shard bar was verified separately using the deployed add-on.
 End-to-end shard bar testing on a freshly activated AMP install is pending.
 
+## Offline smoke checks
+
+Run these from a source checkout with Python 3.9 or later. The checks use
+temporary files and a loopback browser fixture. They require no AMP licence.
+
+```sh
+# Linux with GNU du. Measure a temporary shard and check both snapshots.
+python3 tests/offline_smoke.py collector
+
+# Chromium or Chrome. Render 256 MiB of a synthetic 1 GiB volume.
+python3 tests/offline_smoke.py browser /path/to/chromium
+
+# nginx with standard HTTP modules. Check the shipped locations on loopback.
+python3 tests/offline_smoke.py nginx /path/to/nginx
+
+# Download both files from the same GitHub release and keep their names.
+python3 tests/offline_smoke.py package /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+```
+
+To smoke-test the published files, download both files from the
+[Preview release](https://github.com/voxel-box/amp-storage-tools/releases/tag/v0.5.0-preview)
+and run the same checks with `--release`. Each command verifies the checksum
+and archive layout before running the packaged code from a temporary directory.
+
+```sh
+python3 tests/offline_smoke.py collector --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+python3 tests/offline_smoke.py browser /path/to/chromium --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+python3 tests/offline_smoke.py nginx /path/to/nginx --release /path/to/amp-storage-tools-0.5.0-preview.zip /path/to/SHA256SUMS
+```
+
+The nginx check requires version 1.19.5 or later for `-e stderr`. Omit the
+executable path to use `nginx` from `PATH`. It remaps the shipped file paths
+to temporary files and starts its own nginx on an unused loopback port. It
+checks JSON, Basic Auth, cache directives, and POST denial over local HTTP.
+Add `--tls` to test the same routes over HTTPS with a synthetic reverse-proxy
+upstream. This mode needs OpenSSL on `PATH`. It generates a temporary CA and
+certificate, loads the CA only in the test client, and checks refusal without
+that CA and with a mismatched hostname. Repeat the boundary checks against
+the real AMP upstream and its certificate in the activated lab.
+
+The browser check uses a test page and simulated responses. Record those
+results and the later stock AMP and nginx checks in the
+[lab evidence template](docs/lab-evidence.md).
+
 This is an independent add-on under the MIT License. It requires an existing AMP
 installation and your own AMP licence. The browser extension is distributed as
 an unpacked Chromium extension.
