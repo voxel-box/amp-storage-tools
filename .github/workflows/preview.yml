@@ -13,9 +13,13 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -v
       - name: Parse browser modules
@@ -23,16 +27,42 @@ jobs:
           for entry in extension/*.js panel/*.js; do
             node --input-type=module --check < "$entry"
           done
+      - name: Select preview release
+        id: release
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            printf 'tag=%s\n' "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]]
+            tag="$(python3 -B - <<'PY'
+          import json
+          import os
+          import subprocess
+          from tools.package_preview import automatic_tag, load
+          old = subprocess.check_output(["git", "cat-file", "blob", os.environ["BEFORE"] + ":extension/manifest.json"])
+          print(automatic_tag(json.loads(old)["version"], json.loads(load("extension/manifest.json"))["version"]))
+          PY
+            )"
+            printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build and verify package
-        run: python3 -B tools/package_preview.py dist
+        env:
+          PREVIEW_TAG: ${{ steps.release.outputs.tag }}
+        run: python3 -B tools/package_preview.py dist --tag "$PREVIEW_TAG"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: amp-storage-tools-preview
           path: dist/
           if-no-files-found: error
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && needs.verify.outputs.tag != ''
     needs: verify
+    concurrency:
+      group: amp-storage-preview-${{ needs.verify.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -40,13 +70,27 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Publish an exact tested preview
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.verify.outputs.tag }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
           python3 -B tools/package_preview.py dist --tag "$TAG"
-          gh release create "$TAG" dist/*.zip dist/SHA256SUMS --verify-tag --prerelease \
-            --title "AMP Storage Tools $TAG" --notes "Preview package built and checked from its tagged main revision."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq '.sha')" = "$GITHUB_SHA"
+            test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)')" = true
+            gh release download "$TAG" --dir released
+            for file in dist/*; do cmp "$file" "released/$(basename "$file")"; done
+            exit 0
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            target_args=(--verify-tag)
+          else
+            target_args=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$TAG" "${target_args[@]}" dist/*.zip dist/SHA256SUMS --prerelease \
+            --title "AMP Storage Tools $TAG" --notes "Preview package built and checked from exact source $GITHUB_SHA."
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq '.sha')" = "$GITHUB_SHA"

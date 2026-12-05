@@ -30,9 +30,11 @@ Run `python3 configure.py https://amp.example.org` with your own HTTPS AMP origi
 GitHub verifies collector and extension behavior with local fixtures and builds
 an unpacked preview ZIP for each PR and main revision. The artifact includes a
 SHA-256 checksum and keeps the placeholder origin until local configuration.
-A new `v<manifest-version>-preview.<number>` tag on the tested current main
-revision publishes that exact preview package. AMP installation and live
-qualification use the existing setup below.
+A reviewed manifest version bump on main publishes `v<manifest-version>-preview.1`
+after the exact source passes validation. To rebuild a preview at the same
+version, a new `v<manifest-version>-preview.<number>` tag on tested current main
+publishes that revision. AMP installation and live qualification use the
+existing setup below.
 
 Tested on a fresh Debian 13 VM with stock AMP 3.0.3 through licence setup.
 The kit's asset injection and protected storage endpoint worked on that install.

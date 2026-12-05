@@ -9,12 +9,21 @@ import unittest
 from unittest.mock import patch
 
 import collect
+from tools.package_preview import automatic_tag
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class PreviewTests(unittest.TestCase):
+    def test_new_manifest_version_selects_one_preview_tag(self):
+        self.assertEqual(automatic_tag("0.5.0", "0.5.1"), "v0.5.1-preview.1")
+        self.assertEqual(automatic_tag("0.5.1", "0.5.1"), "")
+        self.assertEqual(automatic_tag("0.9.0", "0.10.0"), "v0.10.0-preview.1")
+        for previous, new in (("0.5.1", "0.5.0"), ("0.5.0", "0.05.1")):
+            with self.subTest(previous=previous, new=new), self.assertRaises(ValueError):
+                automatic_tag(previous, new)
+
     def test_valid_backup_timestamp_is_reported_and_invalid_values_are_omitted(self):
         with TemporaryDirectory() as directory:
             timestamp = Path(directory) / "last-backup"
@@ -27,6 +36,30 @@ class PreviewTests(unittest.TestCase):
                     with self.subTest(timestamp=invalid):
                         timestamp.write_text(invalid)
                         self.assertNotIn("lastBackupAt", collect.measure(config)[0])
+
+    def test_missing_optional_archive_keeps_system_and_shard_measurements(self):
+        with TemporaryDirectory() as directory:
+            datastore = Path(directory)
+            shard = datastore / "server"
+            shard.mkdir()
+            archive = datastore / "unmounted"
+            config = {"datastore": directory, "archive": str(archive), "shards": {"Test server": "server"}}
+
+            def measure_capacity(path):
+                if Path(path) == archive:
+                    raise FileNotFoundError(path)
+                return {"usedBytes": 20, "totalBytes": 100}
+
+            with (patch.object(collect, "capacity", side_effect=measure_capacity),
+                  patch.object(collect.subprocess, "check_output", return_value="48\tserver")):
+                overview, shards = collect.measure(config)
+
+            self.assertEqual(overview["volumes"], {"system": {"usedBytes": 20, "totalBytes": 100}})
+            self.assertEqual(shards["servers"], [{"name": "Test server", "usedBytes": 48, "volumeBytes": 100}])
+
+            with patch.object(collect, "capacity", return_value={"usedBytes": 10, "totalBytes": 50}):
+                overview, _ = collect.measure(config | {"shards": {}})
+            self.assertEqual(overview["volumes"]["archive"], {"usedBytes": 10, "totalBytes": 50})
 
     def test_configuration_is_local_and_rejects_non_origin_inputs(self):
         with TemporaryDirectory() as directory:

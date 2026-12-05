@@ -24,6 +24,17 @@ def load(path):
     return result.stdout
 
 
+def automatic_tag(previous, current):
+    """Select the first preview only for a monotonic manifest version bump."""
+    if not all(isinstance(version, str) and re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version)
+               for version in (previous, current)):
+        raise ValueError("Expected three canonical manifest version parts.")
+    old, new = (tuple(map(int, value.split("."))) for value in (previous, current))
+    if new < old:
+        raise ValueError("The published preview version cannot go backwards.")
+    return f"v{current}-preview.1" if new > old else ""
+
+
 def build(output, tag=None):
     files = {path: load(path) for path in FILES}
     manifest = json.loads(files["extension/manifest.json"])
