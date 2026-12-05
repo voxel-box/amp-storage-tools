@@ -1,0 +1,52 @@
+name: AMP Storage Tools preview
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*-preview.*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -v
+      - name: Parse browser modules
+        run: |
+          for entry in extension/*.js panel/*.js; do
+            node --input-type=module --check < "$entry"
+          done
+      - name: Build and verify package
+        run: python3 -B tools/package_preview.py dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: amp-storage-tools-preview
+          path: dist/
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish an exact tested preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          python3 -B tools/package_preview.py dist --tag "$TAG"
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS --verify-tag --prerelease \
+            --title "AMP Storage Tools $TAG" --notes "Preview package built and checked from its tagged main revision."
