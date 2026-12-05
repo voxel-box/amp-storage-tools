@@ -23,7 +23,10 @@ def measure(config):
     datastore = Path(config["datastore"]).resolve(strict=True)
     volumes = {"system": capacity(datastore)}
     if config.get("archive"):
-        volumes["archive"] = capacity(config["archive"])
+        try:
+            volumes["archive"] = capacity(config["archive"])
+        except OSError:
+            pass
     overview = {"host": config.get("host") or socket.gethostname(), "sampledAt": now, "volumes": volumes}
     if config.get("backupTimestampFile"):
         try:
